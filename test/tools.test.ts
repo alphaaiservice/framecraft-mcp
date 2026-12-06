@@ -21,8 +21,8 @@ const CASES: Record<string, [Record<string, unknown>, string, string, Record<str
     'POST', '/agent/chat', {}, { text: 'Diwali offer reel', workspace_id: 'ws_1' },
   ],
   run_plan: [
-    { session_id: 's1', plan: { steps: [{ id: 'a' }] } },
-    'POST', '/agent/chat/s1/run', {}, { plan: { steps: [{ id: 'a' }] } },
+    { session_id: 's1', plan: { title: 't', actions: [{ type: 'campaign_pack', points: 77 }] }, estimate_credits: 77 },
+    'POST', '/agent/chat/s1/run', {}, { plan: { title: 't', actions: [{ type: 'campaign_pack', points: 77 }] } },
   ],
   get_plan_run: [{ run_id: 'r1' }, 'GET', '/agent/runs/r1', {}, undefined],
   generate_image: [
@@ -199,5 +199,19 @@ describe('resources and prompts', () => {
     expect(toolkit.renderPrompt('make_brochure', { business: 'Sharma Sweets, Kolkata' })).toContain('Sharma Sweets, Kolkata');
     expect(toolkit.renderPrompt('make_campaign', { product: 'Kaju katli' })).toContain('Kaju katli');
     expect(() => toolkit.renderPrompt('make_brochure', {})).toThrow(/business/);
+  });
+});
+
+describe('waiting on a catalogue', () => {
+  it('waits on gen_status while the catalogue is being made', async () => {
+    let polls = 0;
+    const api = routedApi({
+      'POST /documents/catalogue': [202, { document_id: 'doc_c', status: 'draft', gen_status: 'making' }],
+      'GET /documents/doc_c': () => ({ document_id: 'doc_c', status: 'draft', gen_status: ++polls < 2 ? 'making' : 'done' }),
+    });
+    const { payload } = await kit(api, { allowUnconfirmed: true }).call('make_catalogue', { brief: 'sweets', wait_seconds: 30 });
+    expect(polls).toBe(2);
+    expect(payload.final.gen_status).toBe('done');
+    expect(payload.still_running).toBe(false);
   });
 });

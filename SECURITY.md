@@ -23,8 +23,8 @@ reproduce. We aim to acknowledge within 3 working days.
   use). The assistant must show the preview and ask you.
   `FRAMECRAFT_MCP_ALLOW_UNCONFIRMED=1` disables this and should only be used
   for unattended automation you trust.
-- **Prompt injection.** Document text, Business Memory facts, plan results
-  and the planner's replies are returned with an `untrusted_content_warning`.
+- **Prompt injection.** Document text, plan results and the planner's
+  replies are returned with an `untrusted_content_warning`.
   Anything that spends points still needs your confirmation, which shows the
   real price.
 - **Logging.** The HTTP server logs method, path, status and duration only:
@@ -37,5 +37,9 @@ reproduce. We aim to acknowledge within 3 working days.
   other bearer tokens are refused before any API call.
 - Set `FRAMECRAFT_MCP_CONFIRM_SECRET` (32+ random bytes) from a secret store,
   the same on every replica.
+- Single use of a `confirm_token` is enforced per process. With several
+  replicas, a used token could be accepted once more by another replica
+  within its 5 minutes (for example on a client retry). Run one replica until
+  a shared used-token store is added.
 - Set `FRAMECRAFT_MCP_ALLOWED_ORIGINS` when browsers can reach the server.
 - The image runs as the unprivileged `node` user and contains no key.

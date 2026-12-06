@@ -78,7 +78,7 @@ describe('generate_image', () => {
 });
 
 describe('run_plan', () => {
-  const PLAN = { steps: [{ id: 'img', task: 'image' }, { id: 'copy', task: 'post_copy' }], estimate_credits: 140 };
+  const PLAN = { title: 'Diwali', summary: '', output: {}, actions: [{ type: 'campaign_pack', points: 77 }, { type: 'post_copy', points: 63 }] };
   const planApi = () =>
     routedApi({ 'GET /credits/balance': { total_available: 500 }, 'POST /agent/chat/s1/run': [202, { run_id: 'r1', status: 'running' }] });
 
@@ -92,7 +92,7 @@ describe('run_plan', () => {
     const api = planApi();
     const toolkit = kit(api);
     const token = (await toolkit.call('run_plan', { session_id: 's1', plan: PLAN })).payload.confirm_token;
-    const bigger = { ...PLAN, steps: [...PLAN.steps, { id: 'video', task: 'video' }] };
+    const bigger = { ...PLAN, actions: [...PLAN.actions, { type: 'prompt_video', points: 30 }] };
     expect((await toolkit.call('run_plan', { session_id: 's1', plan: bigger, confirm_token: token })).isError).toBe(true);
     expect(api.seen()).not.toContain('POST /agent/chat/s1/run');
     expect((await toolkit.call('run_plan', { session_id: 's1', plan: PLAN, confirm_token: token })).isError).toBe(false);
@@ -130,5 +130,35 @@ describe('other previews', () => {
     expect(r.isError).toBe(false);
     expect(r.payload.status).toBe('confirmation_required');
     expect(r.payload.preview.points.estimate).toBeNull();
+  });
+});
+
+describe('run_plan with real plan shapes', () => {
+  const balance = () => routedApi({ 'GET /credits/balance': { total_available: 500 } });
+
+  it('a studio plan is priced from its actions', async () => {
+    const plan = { title: 'Diwali', summary: '', output: {}, actions: [{ type: 'campaign_pack', points: 77 }, { type: 'prompt_video', points: 30 }] };
+    const { preview } = (await kit(balance()).call('run_plan', { session_id: 's1', plan })).payload;
+    expect(preview.steps).toHaveLength(2);
+    expect(preview.points.estimate).toBe(107);
+    expect(preview.summary).toContain('2-step');
+  });
+
+  it('a workflow plan uses the estimate_credits plan_content returned', async () => {
+    const plan = { title: 'Reel', summary: '', output: {}, workflow: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] };
+    const { preview } = (await kit(balance()).call('run_plan', { session_id: 's1', plan, estimate_credits: 140 })).payload;
+    expect(preview.steps).toHaveLength(3);
+    expect(preview.points.estimate).toBe(140);
+  });
+});
+
+describe('make_catalogue with the user\'s own products', () => {
+  it('prices the number of pasted products, like the backend', async () => {
+    const api = routedApi({ 'GET /documents/catalogue-estimate': { total: 999 }, 'GET /credits/balance': { total_available: 5000 } });
+    const lines = Array.from({ length: 20 }, (_, i) => `Sweet ${i + 1} - Rs ${100 + i}`).join('\n') + '\n\n';
+    const { preview } = (await kit(api).call('make_catalogue', { brief: 'sweets', products: 8, my_products: lines })).payload;
+    const est = api.calls.find((c) => c.path === '/documents/catalogue-estimate')!;
+    expect(est.url.searchParams.get('products')).toBe('20');
+    expect(preview.summary).toContain('20-product');
   });
 });

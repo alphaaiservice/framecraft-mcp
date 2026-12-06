@@ -29,7 +29,7 @@ export interface ToolSpec {
   annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean };
   http: { method: string; path: string; query?: string[]; body?: string[]; handler?: 'creations' | 'default_workspace' };
   /** After the call, poll this path while the job runs (placeholders from the result, then the arguments). */
-  wait?: { path: string };
+  wait?: { path: string; status_field?: string };
   preview?: string;
   /** The document field holding this tool's fixed price (document previews). */
   price_field?: string;
@@ -321,7 +321,7 @@ export class Toolkit {
     if (tool.result_note) envelope.note = tool.result_note;
     envelope.result = data ?? null;
     const waitSeconds = Math.min(Number(args.wait_seconds ?? 0) || 0, MAX_WAIT_SECONDS);
-    if (tool.wait && waitSeconds > 0) Object.assign(envelope, await this.waitFor(tool.wait.path, data, args, waitSeconds));
+    if (tool.wait && waitSeconds > 0) Object.assign(envelope, await this.waitFor(tool.wait, data, args, waitSeconds));
     return envelope;
   }
 
@@ -333,30 +333,32 @@ export class Toolkit {
     return String(chosen.workspace_id);
   }
 
-  /** Poll `template` every 2 s while the job's status is a running one, up to `seconds`. */
-  private async waitFor(template: string, data: Json, args: Args, seconds: number): Promise<Envelope> {
+  /** Poll `wait.path` every 2 s while the job's status (or `wait.status_field`) is a running one, up to `seconds`. */
+  private async waitFor(wait: { path: string; status_field?: string }, data: Json, args: Args, seconds: number): Promise<Envelope> {
     let path: string;
     try {
-      path = renderPath(template, { ...args, ...(data && typeof data === 'object' ? data : {}) });
+      path = renderPath(wait.path, { ...args, ...(data && typeof data === 'object' ? data : {}) });
     } catch {
       return { wait_note: 'Could not tell which job to wait for; check it with the matching get_ tool.' };
     }
+    const field = wait.status_field ?? 'status';
     const deadline = this.now() + seconds * 1000;
     let last: Json = data;
-    while (this.isRunning(last) && this.now() < deadline) {
+    while (this.isRunning(last, field) && this.now() < deadline) {
       await this.sleep(Math.min(POLL_MS, deadline - this.now()));
       try {
         last = await this.client.request('GET', path);
       } catch (err) {
         if (!(err instanceof FrameCraftError)) throw err;
-        return { final: last ?? null, still_running: this.isRunning(last), wait_note: `Stopped waiting: ${err.message}` };
+        return { final: last ?? null, still_running: this.isRunning(last, field), wait_note: `Stopped waiting: ${err.message}` };
       }
     }
-    return { final: last ?? null, still_running: this.isRunning(last) };
+    return { final: last ?? null, still_running: this.isRunning(last, field) };
   }
 
-  private isRunning(value: Json): boolean {
-    return !!value && typeof value === 'object' && typeof value.status === 'string' && this.running.has(value.status.toLowerCase());
+  private isRunning(value: Json, field = 'status'): boolean {
+    const status = value && typeof value === 'object' ? value[field] : undefined;
+    return typeof status === 'string' && this.running.has(status.toLowerCase());
   }
 
   // -- resources -------------------------------------------------------------
@@ -488,11 +490,14 @@ const PREVIEWS: Record<string, PreviewBuilder> = {
   },
 
   async run_plan(kit, _tool, args) {
+    // A plan has studio `actions` (each carrying its own points) or recipe `workflow` steps.
     const plan = args.plan && typeof args.plan === 'object' ? args.plan : {};
-    const steps: Json[] = Array.isArray(plan.steps) ? plan.steps : [];
-    const estimate = num(plan.estimate_credits) ?? num(plan.estimate) ?? num(plan.total_credits);
+    const actions: Json[] = Array.isArray(plan.actions) ? plan.actions : [];
+    const steps: Json[] = actions.length ? actions : Array.isArray(plan.workflow) ? plan.workflow : [];
+    const fromActions = actions.length ? actions.reduce((sum, a) => sum + (num(a?.points) ?? 0), 0) : null;
+    const estimate = num(args.estimate_credits) ?? fromActions;
     return {
-      summary: `Make the ${steps.length}-step plan. This uses ${priceText(estimate)}.`,
+      summary: `Make the ${steps.length}-step plan${plan.title ? ` '${plan.title}'` : ''}. This uses ${priceText(estimate)}.`,
       steps,
       points: await points(kit, estimate, 'The estimate comes from the plan; each step is charged when it succeeds.'),
     };
@@ -515,7 +520,9 @@ const PREVIEWS: Record<string, PreviewBuilder> = {
   },
 
   async make_catalogue(kit, _tool, args) {
-    const params = { products: args.products ?? 8, with_pictures: args.with_pictures ?? true };
+    // Like the backend: a pasted product list sets the count (one product per non-blank line).
+    const mine = String(args.my_products ?? '').split(/\r?\n/).filter((line) => line.trim()).length;
+    const params = { products: mine || (args.products ?? 8), with_pictures: args.with_pictures ?? true };
     const est = await safe(kit.client.request('GET', '/documents/catalogue-estimate', { params }));
     const estimate = ok(est) ? num(est.total) : null;
     return {

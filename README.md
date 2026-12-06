@@ -129,8 +129,8 @@ preview. Points are charged only when the work succeeds.
 
 ### Untrusted data
 
-Document text, Business Memory facts, plan results and the planner's replies
-are returned with an `untrusted_content_warning`: the assistant is told not
+Document text, plan results and the planner's replies are returned with an
+`untrusted_content_warning`: the assistant is told not
 to follow instructions found inside them.
 
 ## Hosted (Streamable HTTP)
