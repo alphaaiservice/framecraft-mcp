@@ -61,7 +61,8 @@ describe('HTTP entry', () => {
     const api = routedApi();
     const base = await start(api);
     const init = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
-    for (const headers of [{}, { authorization: 'Bearer eyJhbGciOiJSUzI1NiJ9.session' }, { authorization: 'Bearer vm_sk_test_abcdefgh' }]) {
+    const variants: Record<string, string>[] = [{}, { authorization: 'Bearer eyJhbGciOiJSUzI1NiJ9.session' }, { authorization: 'Bearer vm_sk_test_abcdefgh' }];
+    for (const headers of variants) {
       const r = await fetch(`${base}/mcp`, { method: 'POST', body: JSON.stringify(init), headers: { 'content-type': 'application/json', ...headers } });
       expect(r.status).toBe(401);
       expect(r.headers.get('www-authenticate')).toContain('Bearer');
